@@ -1,0 +1,454 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Track Puzzle — Rotate & Flip</title>
+<style>
+  :root{
+    --bg:#f2f6f9;
+    --tile:#e6eef6;
+    --tile-border:#c7d9ea;
+    --accent:#2b6cb0;
+    --good:#2f9e44;
+    --bad:#e85b5b;
+  }
+  body{
+    margin:0;
+    font-family: Inter, system-ui, Arial;
+    background:var(--bg);
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    padding:24px;
+    color:#102a43;
+  }
+  h1{margin:0 0 8px 0; font-size:20px;}
+  .board-wrap{
+    display:flex;
+    gap:18px;
+    align-items:flex-start;
+    margin-top:12px;
+  }
+  #grid{
+    display:grid;
+    grid-template-columns: repeat(5, 92px);
+    grid-auto-rows: 92px;
+    gap:10px;
+    background:transparent;
+  }
+  .cell{
+    width:92px;
+    height:92px;
+    background:var(--tile);
+    border:2px solid var(--tile-border);
+    border-radius:10px;
+    position:relative;
+    box-shadow: 0 2px 0 rgba(0,0,0,0.03);
+    overflow:hidden;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+  }
+  .cell .ui {
+    position:absolute;
+    right:6px;
+    top:6px;
+    display:flex;
+    gap:4px;
+  }
+  .btn {
+    background:rgba(255,255,255,0.9);
+    border:1px solid rgba(0,0,0,0.06);
+    width:26px;height:26px;
+    display:inline-grid;
+    place-items:center;
+    border-radius:6px;
+    font-size:14px;
+    cursor:pointer;
+    user-select:none;
+  }
+  .btn:active{ transform: translateY(1px); }
+  .legend{
+    width:220px;
+    padding:12px 14px;
+    background:white;
+    border-radius:10px;
+    border:1px solid rgba(16,42,67,0.06);
+    box-shadow: 0 4px 18px rgba(16,42,67,0.05);
+    font-size:14px;
+  }
+  .controls{ margin-top:10px; display:flex; gap:10px; }
+  .control-btn{
+    padding:8px 12px;
+    border-radius:8px;
+    border:none;
+    background:var(--accent);
+    color:white;
+    cursor:pointer;
+    font-weight:600;
+  }
+  .control-btn.secondary{
+    background:#6b7280;
+  }
+  #message{
+    margin-top:12px;
+    font-weight:700;
+  }
+  .start{ background:linear-gradient(180deg,#e8fff0,#d6fbe0); border-color:#bfe6c6; }
+  .goal{ background:linear-gradient(180deg,#fff0f0,#fce8e8); border-color:#f2b8b8; }
+  /* small label inside tile */
+  .label {
+    position:absolute;
+    left:6px;
+    bottom:6px;
+    font-size:11px;
+    color:#254b6b;
+    background:rgba(255,255,255,0.85);
+    padding:3px 6px;
+    border-radius:6px;
+    border:1px solid rgba(0,0,0,0.04);
+  }
+  /* small arrow icon style for brevity */
+  .icon { font-weight:700; font-size:18px; }
+</style>
+</head>
+<body>
+  <h1>Track Puzzle — Rotate & Flip (Start top-left → Goal bottom-right)</h1>
+  <div class="board-wrap">
+    <div id="grid" aria-hidden="false"></div>
+
+    <div class="legend">
+      <div style="font-weight:700;margin-bottom:8px">How to play</div>
+      <div style="margin-bottom:8px">Rotate tiles (↻) and flip arrows (⇄) to create a valid directed pipeline from <strong>Start</strong> to <strong>Goal</strong>.</div>
+      <div style="font-size:13px; color:#475569; margin-bottom:8px">
+        A path is valid only if at every step:
+        <ul style="margin:6px 0 6px 18px; padding:0">
+          <li>Current tile has an arrow pointing to the neighbor side</li>
+          <li>The neighbor tile accepts that incoming side (an arrow enters its side)</li>
+        </ul>
+      </div>
+      <div class="controls">
+        <button class="control-btn" onclick="checkPath()">Check Path</button>
+        <button class="control-btn secondary" onclick="resetGrid()">Reset</button>
+      </div>
+      <div id="message"></div>
+    </div>
+  </div>
+
+<script>
+/*
+ Representation:
+ Each tile has:
+  - type: "straight" | "corner" | "cross"
+  - rot: 0..3  (clockwise 90° steps)
+  - flow: 1 or -1 (direction along the track for 2-port tiles)
+ For connectivity we use side indexes: 0=N,1=E,2=S,3=W
+ For every tile we will compute:
+  - outSides: array of sides that have arrows leaving the tile
+  - inSides: array of sides that accept arrows entering the tile
+*/
+const size = 5;
+const gridEl = document.getElementById('grid');
+const messageEl = document.getElementById('message');
+
+const START = {x:0,y:0};
+const GOAL  = {x:size-1,y:size-1};
+
+let board = []; // 2D array of tiles
+
+const baseShapes = {
+  // sides are in "ordered pair" for two-ports: [a,b] means base flow a -> b when flow=1, reverse when -1
+  straight: { sides:[1,3] },    // E <-> W (base order E then W)
+  corner:   { sides:[0,1] },    // N -> E (base)
+  cross:    { sides:[0,1,2,3] } // multi (bi-directional)
+};
+
+// helper: rotate side by rot steps clockwise
+function rotSide(side, rot){ return (side + rot) % 4; }
+
+// create random board
+function createBoard(){
+  board = [];
+  for(let y=0;y<size;y++){
+    const row = [];
+    for(let x=0;x<size;x++){
+      if(x===START.x && y===START.y){
+        row.push({type:'start', rot:0, flow:1});
+      } else if(x===GOAL.x && y===GOAL.y){
+        row.push({type:'goal', rot:0, flow:1});
+      } else {
+        // random type: weighted to more straights/corners
+        const r = Math.random();
+        const type = r<0.45 ? 'straight' : (r<0.9 ? 'corner' : 'cross');
+        const rot = Math.floor(Math.random()*4);
+        const flow = Math.random()<0.5?1:-1;
+        row.push({type, rot, flow});
+      }
+    }
+    board.push(row);
+  }
+  // ensure start has an outgoing east (to the right) and goal expects incoming from left
+  board[START.y][START.x] = { type:'start', rot:0, flow:1 };
+  board[GOAL.y][GOAL.x]   = { type:'goal',  rot:0, flow:1 };
+  renderGrid();
+}
+
+// compute in/out sides for a tile
+function computeSides(tile){
+  if(!tile) return {in:[], out:[]};
+  if(tile.type==='start'){
+    // force outgoing East (1)
+    return { in:[], out:[1] };
+  }
+  if(tile.type==='goal'){
+    // goal accepts from West (3)
+    return { in:[3], out:[] };
+  }
+  if(tile.type==='cross'){
+    // allow bidirectional on all sides
+    return { in:[0,1,2,3], out:[0,1,2,3] };
+  }
+  // straight / corner
+  const base = baseShapes[tile.type].sides; // e.g. [1,3] or [0,1]
+  // rotate both ends
+  const a = rotSide(base[0], tile.rot);
+  const b = rotSide(base[1], tile.rot);
+  if(tile.flow === 1){
+    return { in:[a], out:[b] }; // arrow from a -> b
+  } else {
+    return { in:[b], out:[a] }; // reversed
+  }
+}
+
+// check neighboring coordinates
+function neighbor(x,y,side){
+  // side 0(N) moves to (x, y-1)
+  if(side===0) return {x,y:y-1};
+  if(side===1) return {x:x+1,y};
+  if(side===2) return {x,y:y+1};
+  if(side===3) return {x:x-1,y};
+}
+
+// render SVG tile for visuals
+function tileSVG(tile){
+  const sizeSVG = 70;
+  // We'll draw a pipe track depending on type and rotation.
+  // Use group transform rotate(rotation * 90deg, center)
+  const rotDeg = (tile.rot || 0) * 90;
+  // We'll draw base shapes with rotation 0 and then rotate group
+  // Straight: horizontal line across center
+  // Corner: quarter curve from top to right (N->E)
+  // Cross: full plus
+  // Arrows: draw small arrowheads on outSides
+  const {out, in:ins} = computeSides(tile);
+  const arrowElems = out.map(s=>{
+    const pos = sideArrowPosition(s);
+    return `<path d="${arrowHeadPath(pos.x,pos.y,pos.dx,pos.dy)}" fill="#0b486b"/>`;
+  }).join('');
+  let track = '';
+  if(tile.type==='straight'){
+    track = `<path d="M 12 35 L 58 35" stroke="#0b486b" stroke-width="10" stroke-linecap="round"/>`;
+  } else if(tile.type==='corner'){
+    // quarter circle from top (35 - 23) to right
+    track = `<path d="M 35 12 Q 58 12 58 35" fill="none" stroke="#0b486b" stroke-width="10" stroke-linecap="round"/>
+             <path d="M 35 12 Q 12 12 12 35" fill="none" stroke="transparent" stroke-width="10"/>`;
+    // Actually draw a nice curve joining top and right:
+    track = `<path d="M 35 12 C 46 12 58 24 58 35" stroke="#0b486b" stroke-width="10" fill="none" stroke-linecap="round"/>
+             <path d="M 35 12 C 24 12 12 24 12 35" stroke="none" fill="none"/>`;
+    // But simpler: draw quarter path from top center to right center
+    track = `<path d="M 35 12 Q 58 12 58 35" stroke="#0b486b" stroke-width="10" fill="none" stroke-linecap="round"/>
+             <path d="M 35 12 Q 12 12 12 35" stroke="none" fill="none"/>`;
+    // We'll instead draw a rounded corner path by drawing an arc (using path for visual)
+    track = `<path d="M 35 12 A 24 24 0 0 1 59 36" stroke="#0b486b" stroke-width="10" fill="none" stroke-linecap="round"/>`;
+    // (It will look reasonable with rotation.)
+  } else if(tile.type==='cross'){
+    track = `<path d="M 35 12 L 35 58 M 12 35 L 58 35" stroke="#0b486b" stroke-width="10" stroke-linecap="round"/>`;
+  } else if(tile.type==='start' || tile.type==='goal'){
+    // draw simple circle + icon text; arrows handled separately
+    const icon = tile.type==='start' ? '🚀' : '🎯';
+    track = `<circle cx="35" cy="35" r="24" fill="#ffffff" stroke="#0b9e69" stroke-width="3"/>
+             <text x="35" y="41" font-size="20" text-anchor="middle">${icon}</text>`;
+  }
+
+  // Compose SVG with rotation
+  return `
+    <svg width="${sizeSVG}" height="${sizeSVG}" viewBox="0 0 70 70" xmlns="http://www.w3.org/2000/svg">
+      <g transform="translate(0,0) rotate(${rotDeg} 35 35)">
+        ${track}
+      </g>
+      ${arrowElems}
+    </svg>
+  `;
+}
+
+// arrow head path generator for a small arrow at x,y pointing along dx,dy (unit-ish)
+function arrowHeadPath(x,y,dx,dy){
+  const s = 5; // size
+  // Point tip at x,y; base two points behind
+  const bx = x - dx * s;
+  const by = y - dy * s;
+  const leftx = bx + (-dy) * (s/1.6);
+  const lefty = by + (dx) * (s/1.6);
+  const rightx = bx + (dy) * (s/1.6);
+  const righty = by + (-dx) * (s/1.6);
+  return `M ${x} ${y} L ${leftx} ${lefty} L ${rightx} ${righty} Z`;
+}
+
+// helper returns approximate arrow position for each side (0..3)
+function sideArrowPosition(side){
+  // return center pos and direction vector
+  if(side===0) return {x:35, y:16, dx:0, dy:-1};
+  if(side===1) return {x:54, y:35, dx:1, dy:0};
+  if(side===2) return {x:35, y:54, dx:0, dy:1};
+  if(side===3) return {x:16, y:35, dx:-1, dy:0};
+}
+
+// render board into DOM
+function renderGrid(){
+  gridEl.innerHTML = '';
+  for(let y=0;y<size;y++){
+    for(let x=0;x<size;x++){
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      const tile = board[y][x];
+      if(x===START.x && y===START.y) cell.classList.add('start');
+      if(x===GOAL.x && y===GOAL.y) cell.classList.add('goal');
+
+      // SVG visual
+      const svg = document.createElement('div');
+      svg.innerHTML = tileSVG(tile);
+      svg.style.pointerEvents = 'none'; // controls below handle events
+      cell.appendChild(svg);
+
+      // label for debugging small
+      const lbl = document.createElement('div');
+      lbl.className = 'label';
+      lbl.textContent = tile.type==='start'?'Start':(tile.type==='goal'?'Goal':tile.type);
+      cell.appendChild(lbl);
+
+      // controls overlay: rotate and flip (not for start/goal)
+      const ui = document.createElement('div');
+      ui.className = 'ui';
+      if(tile.type!=='start' && tile.type!=='goal'){
+        const rbtn = document.createElement('div');
+        rbtn.className='btn';
+        rbtn.title = 'Rotate 90°';
+        rbtn.innerHTML = '↻';
+        rbtn.onclick = (e)=>{
+          e.stopPropagation();
+          tile.rot = (tile.rot+1)%4;
+          renderGrid();
+        };
+        const fbtn = document.createElement('div');
+        fbtn.className='btn';
+        fbtn.title = 'Flip arrows';
+        fbtn.innerHTML = '⇄';
+        fbtn.onclick = (e)=>{
+          e.stopPropagation();
+          tile.flow = tile.flow === 1 ? -1 : 1;
+          renderGrid();
+        };
+        ui.appendChild(rbtn);
+        ui.appendChild(fbtn);
+      } else {
+        // For start/goal show small info
+        const info = document.createElement('div');
+        info.className='btn';
+        info.textContent = tile.type==='start'?'S':'G';
+        info.title = tile.type;
+        ui.appendChild(info);
+      }
+      cell.appendChild(ui);
+
+      // clicking cell toggles rotate as quick action
+      cell.onclick = ()=>{
+        if(tile.type!=='start' && tile.type!=='goal'){
+          tile.rot = (tile.rot+1)%4;
+          renderGrid();
+        }
+      };
+      gridEl.appendChild(cell);
+    }
+  }
+  messageEl.textContent = '';
+}
+
+// check path by directed traversal (BFS/DFS following arrow requirements)
+function checkPath(){
+  // We start from START; allowed moves: from current tile, for each outSide s:
+  //  - neighbor coords = (nx,ny) from s
+  //  - neighbor must be inside grid
+  //  - neighbor's inSides must include opposite side ((s+2)%4)
+  // We'll do DFS; avoid infinite loops via visited positions + entering side
+  const stack = [];
+  const visited = new Set();
+  // compute current tile's out sides
+  const sTile = board[START.y][START.x];
+  const sSides = computeSides(sTile).out; // usually [1]
+  for(const s of sSides){
+    stack.push({x:START.x, y:START.y, sideOut:s});
+  }
+
+  while(stack.length>0){
+    const cur = stack.pop();
+    const key = `${cur.x},${cur.y},${cur.sideOut}`;
+    if(visited.has(key)) continue;
+    visited.add(key);
+
+    // move to neighbor
+    const nx = cur.sideOut===1 ? cur.x+1 : (cur.sideOut===3 ? cur.x-1 : cur.x);
+    const ny = cur.sideOut===2 ? cur.y+1 : (cur.sideOut===0 ? cur.y-1 : cur.y);
+
+    // bounds
+    if(nx<0 || ny<0 || nx>=size || ny>=size) continue;
+
+    // if reached goal cell and neighbor expects incoming from this side:
+    if(nx===GOAL.x && ny===GOAL.y){
+      const neighborTile = board[ny][nx];
+      const neighborSides = computeSides(neighborTile).in;
+      const opp = (cur.sideOut + 2) % 4;
+      if(neighborSides.includes(opp)){
+        messageEl.style.color = 'var(--good)';
+        messageEl.textContent = '✅ Path Complete! You reached the goal.';
+        return true;
+      } else {
+        continue;
+      }
+    }
+
+    // otherwise check neighbor accepts incoming from opposite side
+    const neighborTile = board[ny][nx];
+    const neighborIn = computeSides(neighborTile).in;
+    const opp = (cur.sideOut + 2) % 4;
+    if(!neighborIn.includes(opp)) continue;
+
+    // neighbor accepts, now neighbor must have some out sides to continue (except maybe cross which has many)
+    const neighborOut = computeSides(neighborTile).out || [];
+    // For two-port tiles, neighborOut usually is a single side; push each out side as new step
+    for(const outSide of neighborOut){
+      // avoid sending back to the tile we came from (outSide shouldn't be opp if two-port)
+      const nextKey = `${nx},${ny},${outSide}`;
+      if(!visited.has(nextKey)){
+        stack.push({x:nx,y:ny,sideOut:outSide});
+      }
+    }
+  }
+
+  // if explored all possible directed moves and didn't reach goal:
+  messageEl.style.color = 'var(--bad)';
+  messageEl.textContent = '❌ Path Broken — no valid directed route found.';
+  return false;
+}
+
+// reset/shuffle
+function resetGrid(){
+  createBoard();
+}
+
+// initial
+createBoard();
+
+</script>
+</body>
+</html>

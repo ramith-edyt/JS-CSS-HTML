@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Simple Shopping Cart</title>
+
+  <!-- Link to the external CSS file -->
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- Header for items section -->
+  <h2>Items Available</h2>
+
+  <!-- Table displaying items for sale -->
+  <table id="itemsTable">
+    <tr>
+      <th>Item</th>
+      <th>Price</th>
+      <th>Action</th>
+    </tr>
+
+    <!-- Each row represents a product -->
+    <tr>
+      <td>Chips</td>
+      <td>$2</td>
+      <!-- Unique ID as per requirement -->
+      <td><button id="addToCartChips">Add to Cart</button></td>
+    </tr>
+
+    <tr>
+      <td>Soda</td>
+      <td>$1.5</td>
+      <!-- Unique ID as per requirement -->
+      <td><button id="addToCartSoda">Add to Cart</button></td>
+    </tr>
+
+    <tr>
+      <td>Cookies</td>
+      <td>$3</td>
+      <!-- Unique ID as per requirement -->
+      <td><button id="addToCartCookies">Add to Cart</button></td>
+    </tr>
+  </table>
+
+  <!-- Header for shopping cart section -->
+  <h2>Shopping Cart</h2>
+
+  <!-- Table that will display items added to cart -->
+  <table id="cartTable">
+    <tr>
+      <th>Item</th>
+      <th>Quantity</th>
+    </tr>
+  </table>
+
+  <!-- Link to external JavaScript file -->
+  <script src="script.js"></script>
+
+</body>
+</html>
